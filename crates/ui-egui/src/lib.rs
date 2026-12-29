@@ -6778,7 +6778,7 @@ impl SolveApp {
         }
         prefs::level_key::track(self, ctx);
         let fresh_input = take_fresh_pass_input(ctx);
-        self.control_click.enabled = ctx.os() == egui::os::OperatingSystem::Mac;
+        self.control_click.enabled = ctx.os().is_mac();
         pattern_skip::update(self, ctx);
         params_dialog::install_expressions(ctx);
         ui_kit::set_viewport_half_height(ctx, self.cam.half_height());

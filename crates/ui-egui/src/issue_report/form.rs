@@ -14,7 +14,7 @@ fn copy_screenshot(draft: &mut Draft, ctx: &egui::Context) {
 }
 
 fn paste_instruction(os: egui::os::OperatingSystem) -> &'static str {
-    if os == egui::os::OperatingSystem::Mac { "ui.report_screenshot_paste_mac" } else { "ui.report_screenshot_paste" }
+    if os.is_mac() { "ui.report_screenshot_paste_mac" } else { "ui.report_screenshot_paste" }
 }
 
 /// Keep reviewed diagnostics intact; change only the app's attachment prompt in the export.
@@ -423,5 +423,5 @@ pub(super) fn show(app: &mut SolveApp, draft: &mut Draft, ctx: &egui::Context) -
 
 /// The keys that continue on GitHub from any field (#7203), as this computer spells them.
 pub(super) fn shortcut_hint(os: egui::os::OperatingSystem) -> &'static str {
-    if os == egui::os::OperatingSystem::Mac { "⌘Enter continues on GitHub." } else { "Ctrl+Enter continues on GitHub." }
+    if os.is_mac() { "⌘Enter continues on GitHub." } else { "Ctrl+Enter continues on GitHub." }
 }

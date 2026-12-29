@@ -1598,7 +1598,7 @@ fn trace_rows(ui: &mut egui::Ui, panel: &mut crate::browser::CanvasPanel, availa
 
 /// The card's next action, including the transient region selection controls.
 pub(crate) fn hint_text(panel: &crate::browser::CanvasPanel) -> String {
-    hint_text_for_platform(panel, cfg!(target_os = "macos"))
+    hint_text_for_platform(panel, cfg!(any(target_os = "macos", target_os = "ios")))
 }
 
 fn hint_text_for_platform(panel: &crate::browser::CanvasPanel, mac: bool) -> String {

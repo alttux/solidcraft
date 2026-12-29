@@ -4944,7 +4944,7 @@ mod tests {
         let _permit = face_press::hold_for_test(&h.app).unwrap();
         // An additive click as the platform sends it: Command on macOS, where Control with a click
         // is a secondary click (`control_click`), Control elsewhere.
-        let additive = if cfg!(target_os = "macos") { egui::Modifiers::MAC_CMD } else { egui::Modifiers::CTRL } | egui::Modifiers::COMMAND;
+        let additive = if cfg!(any(target_os = "macos", target_os = "ios")) { egui::Modifiers::MAC_CMD } else { egui::Modifiers::CTRL } | egui::Modifiers::COMMAND;
         let events = |at, pressed, add| {
             let mods = if add { additive } else { egui::Modifiers::NONE };
             crate::test_support::pointer(at, pressed)

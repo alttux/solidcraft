@@ -87,7 +87,7 @@ pub fn preferences_search_field(ui: &mut Ui, id: egui::Id, value: &mut String, h
     let clear_side = if show_clear {
         height
     } else {
-        super::CommandSearch::key(ui, r.right_center() - vec2(t.space_6, 0.0), &pill_chord(cfg!(target_os = "macos"))) + t.space_12
+        super::CommandSearch::key(ui, r.right_center() - vec2(t.space_6, 0.0), &pill_chord(cfg!(any(target_os = "macos", target_os = "ios")))) + t.space_12
     };
     let response = search.editor(ui, value, hint, usize::MAX, clear_side);
     if show_clear {
@@ -188,7 +188,7 @@ impl SearchBox {
 /// chord (`Ctrl+Cmd+…`) names both keys explicitly, so its Ctrl stays. So does the Ctrl of a
 /// chord macOS takes with Command ([`TAKEN_WITH_COMMAND`]): only Control reaches the app.
 pub fn chord_label(key: &str) -> String {
-    chord_label_for_platform(key, cfg!(target_os = "macos"))
+    chord_label_for_platform(key, cfg!(any(target_os = "macos", target_os = "ios")))
 }
 
 /// Chords that with Command are macOS's own or the app menu's: the app switcher (Tab), Spotlight
@@ -258,7 +258,7 @@ mod tests {
         let output = crate::test_support::raw_frame(&ctx, input, |ui| {
             preferences_search_field(ui, egui::Id::unique("prefs_search"), &mut value, "Search settings", "prefs");
         });
-        let expected = pill_chord(cfg!(target_os = "macos"));
+        let expected = pill_chord(cfg!(any(target_os = "macos", target_os = "ios")));
         assert!(
             output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)),
             "the field ends with a pill naming the shortcut: {expected}"

@@ -1522,8 +1522,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
 fn rail(app: &SolveApp) -> Vec<start_page::RailItem<'_, FileAction>> {
     let busy = app.file_picker_busy();
     let design = !crate::documents::active_is_blank(app);
-    let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
-    let shift = if cfg!(target_os = "macos") { "⇧" } else { "Shift+" };
+    let primary = if cfg!(any(target_os = "macos", target_os = "ios")) { "⌘" } else { "Ctrl+" };
+    let shift = if cfg!(any(target_os = "macos", target_os = "ios")) { "⇧" } else { "Shift+" };
     let recovery_ready = crate::recovery_ui::offer_ready(app);
     let entries = crate::recovery_ui::offered(app);
     let recover: start_page::Label<'_> =
@@ -1597,7 +1597,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             close: Some((tr!(app, "home.recovery_hide").into(), FileAction::HideRecoveryBanner)),
         }
     });
-    let shortcut = if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" };
+    let shortcut = if cfg!(any(target_os = "macos", target_os = "ios")) { "⌘O" } else { "Ctrl+O" };
     let open_hint = tr!("home.open_hint", shortcut = shortcut);
     let tiles = [
         // A Unified design: everything in one .sc, as ever, first.

@@ -13,6 +13,8 @@ mod ai_data;
 mod files;
 #[cfg(target_os = "ios")]
 mod keyboard;
+#[cfg(any(target_os = "ios", test))]
+mod keyboard_hid;
 #[cfg(target_os = "ios")]
 mod picker;
 #[cfg(target_os = "ios")]
@@ -69,18 +71,31 @@ impl eframe::App for App {
         self.solve.logic(ctx);
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // The software keyboard's Return, as an Enter key press and release.
+        // Software keyboard Return and hardware keyboard presses/modifiers.
         #[cfg(target_os = "ios")]
-        for _ in 0..keyboard::take_returns() {
-            for pressed in [true, false] {
-                raw.events.push(egui::Event::Key {
-                    key: egui::Key::Enter,
-                    physical_key: Some(egui::Key::Enter),
-                    pressed,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                });
+        {
+            let held = keyboard::held_modifiers();
+            if !held.is_none() {
+                for ev in &mut raw.events {
+                    match ev {
+                        egui::Event::PointerButton { modifiers, .. }
+                        | egui::Event::MouseWheel { modifiers, .. } => *modifiers = *modifiers | held,
+                        _ => {}
+                    }
+                }
             }
+            for _ in 0..keyboard::take_returns() {
+                for pressed in [true, false] {
+                    raw.events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: Some(egui::Key::Enter),
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+            raw.events.extend(keyboard::take_events());
         }
         self.solve.raw_input_hook(raw);
     }
@@ -99,10 +114,26 @@ impl eframe::App for App {
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(safe));
         inner.set_clip_rect(safe);
         self.solve.ui(&mut inner);
-        // Number fields ask for the number keyboard.
+        // Number fields ask for the number keyboard; keep hardware keyboard focus and pasteboard in sync.
         #[cfg(target_os = "ios")]
-        keyboard::set_numeric(solidcraft_ui_egui::numeric_focus(ui.ctx()));
+        {
+            keyboard::set_numeric(solidcraft_ui_egui::numeric_focus(ui.ctx()));
+            keyboard::set_wants_keyboard_input(ui.ctx().text_edit_focused());
+            keyboard::ensure_responder();
+        }
         self.files.show(ui.ctx());
+        #[cfg(target_os = "ios")]
+        {
+            let copied: Option<String> = ui.ctx().output(|o| {
+                o.commands.iter().rev().find_map(|c| match c {
+                    egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(text) = copied {
+                keyboard::copy_to_pasteboard(&text);
+            }
+        }
         #[cfg(target_os = "ios")]
         // The AI window rides above a docked keyboard.
         #[cfg(target_os = "ios")]

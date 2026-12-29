@@ -1206,7 +1206,7 @@ fn header(chat: &mut AgentChat, view: &PanelView, ui: &mut egui::Ui, prefs: &mut
                 if glyph_button(
                     ui,
                     "newchat",
-                    &format!("{} ({})", tr!("ui.agent_chat_new"), if cfg!(target_os = "macos") { "Cmd+Shift+L" } else { "Ctrl+Shift+L" }),
+                    &format!("{} ({})", tr!("ui.agent_chat_new"), if cfg!(any(target_os = "macos", target_os = "ios")) { "Cmd+Shift+L" } else { "Ctrl+Shift+L" }),
                 )
                 .clicked()
                 {

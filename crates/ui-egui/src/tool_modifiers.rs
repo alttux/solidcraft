@@ -35,7 +35,7 @@ impl Platform {
 
     /// Compile-time fallback for unit tests and call sites without a context.
     pub fn host() -> Self {
-        if cfg!(target_os = "macos") { Self::Mac } else { Self::Other }
+        if cfg!(any(target_os = "macos", target_os = "ios")) { Self::Mac } else { Self::Other }
     }
 }
 

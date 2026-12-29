@@ -2029,7 +2029,7 @@ mod tests {
         assert!(h.widget("Shift+…").is_some(), "show Shift immediately, before any ordinary key");
         assert!(h.widget("Add one ordinary key. Escape cancels.").is_some());
         h.call("ui.key", json!({"key":"SuperLeft","pressed":true,"shift":true,"cmd":true,"ctrl":false}));
-        let preview = if cfg!(target_os = "macos") { "Cmd+Shift+…" } else { "Ctrl+Shift+…" };
+        let preview = if cfg!(any(target_os = "macos", target_os = "ios")) { "Cmd+Shift+…" } else { "Ctrl+Shift+…" };
         assert!(h.widget(preview).is_some(), "show each newly held modifier");
         h.call("ui.key", json!({"key":"SuperLeft","pressed":false,"shift":true}));
         assert!(h.widget("Shift+…").is_some(), "remove released modifiers before an ordinary key");
