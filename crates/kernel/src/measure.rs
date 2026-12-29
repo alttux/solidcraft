@@ -1,200 +1,220 @@
-use serde::Serialize;
-use solidcraft_geom::{Aabb3, Mesh, Vec3};
+//! The router's measurements ([`solidcraft_kernel_api::Measures`]): a body's volume, area, centre,
+//! box, topology counts and inertia, and how far it reaches along a plane's normal or past a point.
+//! The build without solidcore measures nothing and refuses.
+// The stub build answers without reading the arguments.
+#![cfg_attr(not(feature = "solidcore"), allow(unused_variables))]
 
-use crate::Result;
-use crate::body::Body;
-use crate::topo::{TopoCounts, merged_topology};
+#[cfg(feature = "solidcore")]
+use solidcraft_kernel_api::Measures;
+use solidcraft_kernel_api::OpKind;
+use solidcraft_kernel_api::pull_side::{FaceFacts, NormalsPast, Pull};
+use solidcraft_kernel_api::record::{Plane, Vec3};
 
-/// Measured properties of a body.
-#[derive(Clone, Debug, Serialize)]
-pub struct BodyMeasure {
-    pub volume: f64,
-    pub area: f64,
-    pub centroid: Vec3,
-    pub bbox: Aabb3,
-    /// Raw kernel topology counts (closed curves and surfaces may be split in pieces).
-    pub faces: usize,
-    pub edges: usize,
-    pub vertices: usize,
-    pub shells: usize,
-    /// Counts after merging split pieces of the same analytic surface/curve (comparable with
-    /// systems that use periodic faces and edges).
-    pub merged: TopoCounts,
+pub use solidcraft_kernel_api::measure::{BodyMeasure, MassMeasure, TopoCounts};
+
+#[cfg(not(feature = "solidcore"))]
+use crate::stub::NO_KERNEL;
+use crate::{Body, KernelError, Result, Which, which};
+#[cfg(feature = "solidcore")]
+use solidcraft_kernel_solidcore::backend::Solidcore;
+
+/// The stub build's answer: no kernel measures a body.
+#[cfg(not(feature = "solidcore"))]
+fn unbuilt(what: &str) -> KernelError {
+    KernelError::Failed(format!("{what}: {NO_KERNEL}"))
 }
 
-/// Per-face sums: area, 6 × signed volume and 24 × first moments (divergence theorem, origin 0).
-fn face_sums(m: &Mesh, nf: usize) -> Vec<(f64, f64, Vec3)> {
-    let mut out = vec![(0.0, 0.0, Vec3::ZERO); nf];
-    for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-        let (Some([a, b, c]), Some(slot)) = (m.tri(t), out.get_mut(*f as usize)) else { continue };
-        let d = a.dot(b.cross(c));
-        slot.0 += (b - a).cross(c - a).len() * 0.5;
-        slot.1 += d;
-        slot.2 += (a + b + c) * d;
-    }
-    out
-}
-
-/// Smallest radius of curvature along the mesh's edge polylines (straight edges ignored).
-fn min_edge_radius(m: &Mesh) -> Option<f64> {
-    let mut best: Option<f64> = None;
-    for e in &m.edges {
-        for w in e.windows(3) {
-            let (Some(&a), Some(&b), Some(&c)) = (w.first(), w.get(1), w.get(2)) else { continue };
-            let (ab, bc, ca) = (b - a, c - b, a - c);
-            let cross = ab.cross(bc).len();
-            if !(cross > 1e-12 * ab.len() * bc.len()) {
-                continue;
-            }
-            let r = ab.len() * bc.len() * ca.len() / (2.0 * cross);
-            if r.is_finite() && r > 0.0 && best.is_none_or(|x| r < x) {
-                best = Some(r);
-            }
-        }
-    }
-    best
-}
-
-/// Volume, area, centre and box of a body, as [`measure`] works them out, without the topology
-/// counts (and the tessellation they take).
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct MassMeasure {
-    pub volume: f64,
-    pub area: f64,
-    pub centroid: Vec3,
-    pub bbox: Aabb3,
-}
-
-/// Measure a body from a fine tessellation (chord tolerance 5e-5 of the body size, finer for
-/// small radii down to 5e-6). Faces whose fine tessellation disagrees with a coarse one (a
-/// meshing failure) use the coarse result.
+/// Measure a body: volume, area, centre, box and topology counts.
+///
+/// # Errors
+/// A body the kernel cannot measure.
 pub fn measure(b: &Body) -> Result<BodyMeasure> {
-    if let Some((pos, tris)) = b.triangle_mesh() {
-        // Exact for a mesh body; topology counts are facets, sides and vertices.
-        let m = b.tessellate(1.0)?;
-        let mm = m.measure();
-        let edges = b.mesh.as_ref().map(|m| m.edge_count()).unwrap_or(0);
-        let merged =
-            TopoCounts { faces: tris.len(), edges, vertices: pos.len(), face_types: [("mesh".to_string(), tris.len())].into_iter().collect() };
-        return Ok(BodyMeasure {
-            volume: mm.volume,
-            area: mm.area,
-            centroid: mm.centroid,
-            bbox: m.bounds(),
-            faces: tris.len(),
-            edges,
-            vertices: pos.len(),
-            shells: 1,
-            merged,
-        });
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.measure(b),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("measure")),
     }
-    let (m, topo) = mass(b, true)?;
-    let topo = match topo {
-        Some(t) => t,
-        None => b.tessellate((b.size() * 1e-3).max(1e-3))?,
-    };
-    Ok(BodyMeasure {
-        volume: m.volume,
-        area: m.area,
-        centroid: m.centroid,
-        bbox: m.bbox,
-        faces: b.face_count(),
-        edges: b.edge_count(),
-        vertices: b.vertex_count(),
-        shells: b.shell_count(),
-        merged: merged_topology(b, &topo)?,
-    })
 }
 
-/// [`measure`]'s volume, area, centre and box alone: the same numbers, a tessellation fewer
-/// (for callers that need no topology counts, such as an interference check).
+/// [`measure`]'s volume, area, centre and box alone, for callers that need no topology counts.
+///
+/// # Errors
+/// A body the kernel cannot measure.
 pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
-    if b.triangle_mesh().is_some() {
-        let m = measure(b)?;
-        return Ok(MassMeasure { volume: m.volume, area: m.area, centroid: m.centroid, bbox: m.bbox });
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.measure_mass(b),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("measure_mass")),
     }
-    Ok(mass(b, false)?.0)
 }
 
-/// The mass properties of a B-rep body from three tessellations: a coarse one (which sets how
-/// fine the others go), then a fine and a medium one at once on desktop (one after the other
-/// in the browser). With `topology`, also the coarse unrefined mesh the topology counts take,
-/// made alongside them.
-fn mass(b: &Body, topology: bool) -> Result<(MassMeasure, Option<Mesh>)> {
-    let size = b.size();
-    let coarse_tol = (size * 1e-3).max(1e-3);
-    let coarse = b.tessellate_with(coarse_tol, true)?;
-    // Chord error relative to a radius sets the volume error: keep it near 3e-4 of the
-    // smallest radius (thin tubes, small fillets).
-    let tight = min_edge_radius(&coarse).map(|r| r * 3e-4).unwrap_or(f64::INFINITY);
-    let fine_tol = (size * 5e-5).min(tight).max(size * 5e-6).max(1e-4);
-    let mut jobs = vec![(fine_tol, true), ((fine_tol * 5.0).max(2e-4), true)];
-    if topology {
-        jobs.push((coarse_tol, false));
+/// The inertia tensor of `b` about its centre of mass at unit density (mm⁵; world axes, row by
+/// row), or `None` where the kernel integrates no exact inertia for that kind of body.
+///
+/// # Errors
+/// A body with no material, or one whose integration is not finite.
+pub fn measure_inertia(b: &Body) -> Result<Option<[[f64; 3]; 3]>> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.measure_inertia(b),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("measure_inertia")),
     }
-    // Independent tessellations of one body: each on its own thread, the calling thread's
-    // profile counting their wall time once as tessellation. Not from inside a worker pool: a
-    // pool thread blocked on threads of its own could leave their meshing (which runs on the
-    // shared pool) without a worker.
-    #[cfg(not(target_arch = "wasm32"))]
-    let threads = if rayon::current_thread_index().is_none() { jobs.len() } else { 1 };
-    #[cfg(target_arch = "wasm32")]
-    let threads = 1;
-    let made = crate::profile::timed(crate::profile::Kind::Tessellate, || {
-        crate::par::map_on_threads(&jobs, threads, |&(tol, refine)| b.tessellate_with(tol, refine))
-    });
-    let mut made = made.into_iter().map(|m| m.unwrap_or_else(|| Err(crate::KernelError::Internal("tessellation failed".into()))));
-    let missing = || crate::KernelError::Internal("tessellation missing".into());
-    let fine = made.next().ok_or_else(missing)??;
-    let medium = made.next().ok_or_else(missing)??;
-    let topo = match made.next() {
-        Some(m) => Some(m?),
-        None => None,
-    };
-    let nf = b.face_count();
-    let (sf, sm, sc) = (face_sums(&fine, nf), face_sums(&medium, nf), face_sums(&coarse, nf));
-    let close = |x: f64, y: f64| (x - y).abs() <= 0.01 * x.abs().max(y.abs()) + 1e-9;
-    let (mut area, mut v6, mut mom) = (0.0, 0.0, Vec3::ZERO);
-    for ((f, m), c) in sf.iter().zip(&sm).zip(&sc) {
-        // Trust the finest tessellation that agrees with the next coarser one.
-        let pick = if close(f.0, m.0) {
-            f
-        } else if close(m.0, c.0) {
-            m
-        } else {
-            f
-        };
-        area += pick.0;
-        v6 += pick.1;
-        mom += pick.2;
-    }
-    let volume = v6 / 6.0;
-    let centroid = if v6.abs() > 1e-12 { mom / (4.0 * v6) } else { fine.bounds().center() };
-    Ok((MassMeasure { volume, area, centroid, bbox: coarse.bounds().union(&fine.bounds()) }, topo))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{BoolOp, boolean, cylinder, torus};
+/// Maximum worker threads used by [`measure_many`] and [`measure_mass_many`].
+const MEASURE_THREADS: usize = 16;
 
-    /// The mass properties alone are [`measure`]'s, to the bit, with the tessellations made at
-    /// once; and on a curved intersection they are the textbook ones.
-    #[test]
-    fn mass_alone_is_the_full_measure() {
-        let ring = torus(Vec3::ZERO, 10.0, 2.0).unwrap();
-        let post = cylinder(Vec3::new(10.0, 0.0, -5.0), Vec3::Z, 1.5, 10.0).unwrap();
-        let shared = boolean(&ring, &post, BoolOp::Intersect).unwrap().unwrap();
-        for b in [&ring, &shared] {
-            let (full, mass) = (measure(b).unwrap(), measure_mass(b).unwrap());
-            assert_eq!(full.volume.to_bits(), mass.volume.to_bits());
-            assert_eq!(full.area.to_bits(), mass.area.to_bits());
-            assert_eq!(full.centroid, mass.centroid);
-            assert_eq!((full.bbox.min, full.bbox.max), (mass.bbox.min, mass.bbox.max));
-        }
-        let want = 2.0 * std::f64::consts::PI.powi(2) * 10.0 * 4.0;
-        let got = measure_mass(&ring).unwrap().volume;
-        assert!((got - want).abs() < 1e-3 * want, "{got} against {want}");
-        assert!(measure(&ring).unwrap().merged.faces > 0);
+/// `f` on every body, on up to [`MEASURE_THREADS`] threads (one body on this thread), results in
+/// input order. A body not started before the watch cancelled is a cancelled error.
+fn on_each<R: Send>(bodies: &[&Body], f: impl Fn(&Body) -> Result<R> + Sync) -> Vec<Result<R>> {
+    let one = |b: &Body| if crate::watch::cancelled() { Err(KernelError::Failed("measure cancelled".into())) } else { f(b) };
+    if let [body] = bodies {
+        return vec![one(body)];
+    }
+    crate::map_on_threads(bodies, MEASURE_THREADS, |&b| one(b))
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| Err(KernelError::Internal("parallel measure worker failed".into()))))
+        .collect()
+}
+
+/// Every body [`measure`]d, in parallel on desktop, results in input order and the same as
+/// measuring them one by one.
+#[must_use]
+pub fn measure_many(bodies: &[&Body]) -> Vec<Result<BodyMeasure>> {
+    on_each(bodies, measure)
+}
+
+/// Every body's [`measure_mass`], in parallel on desktop, results in input order and the same as
+/// measuring them one by one.
+#[must_use]
+pub fn measure_mass_many(bodies: &[&Body]) -> Vec<Result<MassMeasure>> {
+    on_each(bodies, measure_mass)
+}
+
+/// How far `b` reaches along `plane`'s normal, measured from the plane: the least and greatest
+/// level of its points, `[low, high]`.
+///
+/// # Errors
+/// A body the kernel cannot measure along a plane (a mesh body).
+pub fn levels_along(b: &Body, plane: &Plane) -> Result<[f64; 2]> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.levels_along(b, plane),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("levels_along")),
+    }
+}
+
+/// [`levels_along`] the plane through `at` square to `dir`: how far `b` reaches along `dir`,
+/// measured from `at`.
+///
+/// # Errors
+/// `dir` is not a direction, or [`levels_along`]'s.
+pub fn levels_along_direction(b: &Body, at: Vec3, dir: Vec3) -> Result<[f64; 2]> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.levels_along_direction(b, at, dir),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("levels_along_direction")),
+    }
+}
+
+/// How far `b`'s exact box reaches along `plane`'s normal from it, `[low, high]`: never less than
+/// the body's own reach ([`levels_along`]).
+///
+/// # Errors
+/// A body with no exact box.
+pub fn box_levels(b: &Body, plane: &Plane) -> Result<[f64; 2]> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.box_levels(b, plane),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("box_levels")),
+    }
+}
+
+/// Whether a solid's exact box is strictly behind the plane, clear of the half-space,
+/// edge-fitting and model tolerances. A mesh or surface never authorizes skipping a cut.
+///
+/// # Errors
+/// A body with no exact box or no available measurement backend.
+pub fn box_clear_behind_plane(b: &Body, plane: &Plane) -> Result<bool> {
+    if b.is_mesh() || b.is_surface() {
+        return Ok(false);
+    }
+    let bounds = b.exact_bounds()?;
+    let clearance = [b.planar_edges_tolerance(), b.tolerance()];
+    Ok(bounds.half_space_side(box_levels(b, plane)?, Some(clearance)) == Some(false))
+}
+
+/// Whether some of `b` lies more than `tol` past `plane` (along its normal).
+///
+/// # Errors
+/// A body the kernel cannot measure along a plane.
+pub fn reaches_past_plane(b: &Body, plane: &Plane, tol: f64) -> Result<bool> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.reaches_past_plane(b, plane, tol),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("reaches_past_plane")),
+    }
+}
+
+/// How far `b` runs past `end` along `toward` (mm); 0 when none of it lies past.
+///
+/// # Errors
+/// A body the kernel cannot measure (a mesh body).
+pub fn reach_past(b: &Body, end: Vec3, toward: Vec3) -> Result<f64> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.reach_past(b, end, toward),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("reach_past")),
+    }
+}
+
+/// The facts about each face of `b` against `pull`, in the body's face order: how it lies
+/// against the pull, its normals' proved angles to it, what keeps it from pulling free and the
+/// faces it is tangent to ([`FaceFacts`]).
+///
+/// # Errors
+/// A body the kernel cannot read exactly (a mesh body), a pull with no direction.
+pub fn pull_side_facts(b: &Body, pull: &Pull) -> Result<Vec<FaceFacts>> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.pull_side_facts(b, pull),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("pull_side_facts")),
+    }
+}
+
+/// Whether each face of `b` in `faces` (its face order) has an outward normal that turns more
+/// than `angle` (radians) from `pull`'s direction anywhere on it, in order ([`NormalsPast`]).
+///
+/// # Errors
+/// A body the kernel cannot read exactly (a mesh body), a pull with no direction, an angle
+/// outside a half turn, a face the body doesn't have.
+pub fn normals_past(b: &Body, faces: &[usize], pull: &Pull, angle: f64) -> Result<Vec<NormalsPast>> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.normals_past(b, faces, pull, angle),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("normals_past")),
+    }
+}
+
+/// The faces of `b` in the plane `pull` starts from, by the way each faces.
+///
+/// # Errors
+/// A build without a kernel.
+pub fn faces_on_pull_plane(b: &Body, pull: &Pull) -> Result<crate::pull_side::PlaneFaces> {
+    match which(OpKind::Measure) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.faces_on_pull_plane(b, pull),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(unbuilt("faces_on_pull_plane")),
     }
 }

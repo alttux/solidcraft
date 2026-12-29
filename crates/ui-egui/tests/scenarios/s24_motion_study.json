@@ -164,7 +164,7 @@
   "widget": "Revolute"
  },
  {
-  "widget": "OK"
+  "widget": "Done"
  },
  {
   "call": "ui.resize",
@@ -203,7 +203,7 @@
   "params": {
    "command": "motion.play",
    "params": {
-    "study": 1,
+    "study": "Motion Study1",
     "step": 100
    }
   }
