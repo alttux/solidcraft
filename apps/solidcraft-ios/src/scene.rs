@@ -165,6 +165,15 @@ pub fn register() {
     }
 }
 
+/// Actual stack size of the calling (main) thread granted by XNU/iOS.
+pub fn main_stack_size() -> usize {
+    unsafe extern "C" {
+        fn pthread_self() -> *mut std::ffi::c_void;
+        fn pthread_get_stacksize_np(thread: *mut std::ffi::c_void) -> usize;
+    }
+    unsafe { pthread_get_stacksize_np(pthread_self()) }
+}
+
 /// Ensure any pending `UIWindow` is attached to the active `UIWindowScene`.
 pub fn attach_if_needed() {
     let scene = find_window_scene();

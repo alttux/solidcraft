@@ -163,6 +163,9 @@ fn main() -> eframe::Result {
         log::set_max_level(log::LevelFilter::Info);
     }
     std::panic::set_hook(Box::new(|info| note(&format!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture()))));
+    #[cfg(target_os = "ios")]
+    note(&format!("start (main stack {} bytes)", scene::main_stack_size()));
+    #[cfg(not(target_os = "ios"))]
     note("start");
     #[cfg(target_os = "ios")]
     scene::register();
@@ -177,6 +180,10 @@ fn main() -> eframe::Result {
 #[inline(never)]
 fn create_solve_app(cc: &eframe::CreationContext<'_>, files: &files::Files) -> Box<SolveApp> {
     let mut app = SolveApp::new_boxed(Session::default(), files.services());
+    // Run dialog/history computations (extrude, fillet, redefine, etc.) on an 8 MiB worker thread
+    // just like the desktop app (`apps/solidcraft/src/lib.rs`), keeping the UI responsive and
+    // preventing iOS FrontBoard watchdog kills during heavy rebuilds.
+    app.apply_off_thread = Some(solidcraft_ui_egui::dialogs::APPLY_AT_ONCE);
     if let Some(prefs) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k))) {
         app.load_prefs(&prefs);
     }
