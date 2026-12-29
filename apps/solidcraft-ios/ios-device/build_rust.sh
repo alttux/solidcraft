@@ -4,6 +4,7 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/../../.." && pwd)"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+unset IPHONEOS_DEPLOYMENT_TARGET
 cd "$SRC"
 cargo build --release --target aarch64-apple-ios -p solidcraft-ios
 mkdir -p "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"

@@ -175,7 +175,7 @@ struct Candidate {
 }
 
 fn candidates(s: &Session) -> Vec<Candidate> {
-    let st = s.world_state();
+    let Ok(st) = s.world_state() else { return Vec::new() };
     st.bodies
         .iter()
         .map(|b| {
@@ -186,7 +186,11 @@ fn candidates(s: &Session) -> Vec<Candidate> {
                 .doc
                 .browser_groups
                 .iter()
-                .find(|g| g.folder == "bodies" && g.component == component && g.items.iter().any(|i| i == definition))
+                .find(|g| {
+                    g.folder == "bodies"
+                        && g.component == component
+                        && g.items.iter().any(|i| matches!(i, solidcraft_doc::BrowserEntry::Item(name) if name == definition))
+                })
                 .map(|g| g.name.as_str())
                 .unwrap_or("");
             let appearance = s.doc.model_body_look(b).map(|l| l.name).unwrap_or_default();

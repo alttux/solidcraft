@@ -329,7 +329,7 @@ pub(crate) const NUMERIC_FOCUS: &str = "solidcraft_numeric_focus";
 /// Whether a number or expression field has keyboard focus in this frame, so a host with an
 /// on-screen keyboard can offer its number layout. Read it after the frame's UI has run.
 pub fn numeric_focus(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<u64>(egui::Id::new(NUMERIC_FOCUS))) == Some(ctx.cumulative_frame_nr())
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::unique(NUMERIC_FOCUS))) == Some(ctx.cumulative_frame_nr())
 }
 #[cfg(test)]
 mod blend_arrow_tests;
@@ -1699,7 +1699,12 @@ impl SolveApp {
         safe_graphics::steady_cursor(self, ctx);
     }
 
-    pub fn new(mut session: Session, services: Services) -> Self {
+    pub fn new(session: Session, services: Services) -> Self {
+        *Self::new_boxed(session, services)
+    }
+
+    #[inline(never)]
+    pub fn new_boxed(mut session: Session, services: Services) -> Box<Self> {
         // The command families that live in crates of their own, before the first command lookup (every program and
         // test that opens a window comes through here; a second call does nothing).
         solidcraft_engine_app::install();
@@ -1728,7 +1733,7 @@ impl SolveApp {
         #[cfg(not(target_arch = "wasm32"))]
         solidcraft_engine::slicer_files::clean_old();
         let tree = browser::TreeState::for_session(session.uid);
-        let mut app = SolveApp {
+        let mut app = Box::new(SolveApp {
             panel_runtime: None,
             notice_frame: Default::default(),
             ui_runtime: modules::runtime(),
@@ -2017,7 +2022,7 @@ impl SolveApp {
             cjk_lead: Default::default(),
             applied_ui_font: String::new(),
             applied_system_fonts: false,
-        };
+        });
         easyprint_ui::install(&mut app);
         // Test-owned view memory: never the developer's per-user data folder.
         #[cfg(test)]

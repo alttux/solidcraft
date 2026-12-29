@@ -175,7 +175,9 @@ fn round_edges(app: &mut SolveApp, v: &Value) -> String {
     let Some(size) = size else { return "error: size must be a positive number of millimetres".to_string() };
     // A named body when there is one; "newest", "last", an empty or an unknown name mean the newest.
     let named = text("body");
-    let state = app.session.world_state();
+    let Ok(state) = app.session.world_state() else {
+        return "error: model state unavailable".to_string();
+    };
     let body = state.bodies.iter().find(|x| !named.is_empty() && x.name.to_lowercase() == named).or_else(|| state.bodies.iter().rev().find(|x| app.session.body_visible(&x.name))).or(state.bodies.last()).map(|x| x.name.clone());
     let Some(body) = body else { return "error: no such body (use inspect_design for the names)".to_string() };
     let listed = match app.run("model.edges", json!({ "body": body })) {
@@ -278,7 +280,7 @@ fn loop_guard(request: &str) -> Option<String> {
 
 /// Moves the camera: pan, zoom, rotate or a standard view. The model does not change.
 fn change_view(app: &mut SolveApp, v: &Value) -> String {
-    use solidcraft_engine::render::StandardView;
+    use solidcraft_viewport::StandardView;
     let action = v.get("action").and_then(Value::as_str).unwrap_or("").trim().to_lowercase().replace([' ', '-'], "_");
     // A negative amount goes the other way.
     let signed = v.get("amount").and_then(Value::as_f64).filter(|a| a.is_finite() && *a != 0.0);
@@ -321,7 +323,7 @@ fn change_view(app: &mut SolveApp, v: &Value) -> String {
 /// What the user has selected, with a point on each face or edge to pass to commands (`faces: [[x,y,z]]`).
 fn describe_selection(app: &SolveApp) -> String {
     use solidcraft_engine::Sel;
-    let p = |v: &solidcraft_engine::geom::Vec3| format!("[{:.2}, {:.2}, {:.2}]", v.x, v.y, v.z);
+    let p = |x: f64, y: f64, z: f64| format!("[{x:.2}, {y:.2}, {z:.2}]");
     let items: Vec<String> = app
         .session
         .selection
@@ -329,8 +331,8 @@ fn describe_selection(app: &SolveApp) -> String {
         .take(20)
         .map(|s| match s {
             Sel::Body { name } => format!("body {name}"),
-            Sel::Face { body, point, .. } => format!("face of {body} at {}", p(point)),
-            Sel::Edge { body, point, .. } => format!("edge of {body} at {}", p(point)),
+            Sel::Face { body, point, .. } => format!("face of {body} at {}", p(point.x, point.y, point.z)),
+            Sel::Edge { body, point, .. } => format!("edge of {body} at {}", p(point.x, point.y, point.z)),
             Sel::Feature { id } => format!("feature {id}"),
             _ => "something else".to_string(),
         })
@@ -405,7 +407,7 @@ fn answer(app: &mut SolveApp, request: &str) -> String {
                 if asked.is_some_and(|r| !r.split(' ').any(|w| matches!(w, "new" | "clear" | "reset" | "start" | "restart" | "empty" | "blank" | "fresh" | "wipe"))) {
                     return "refused: the user did not ask for a new design. Do not call again.".to_string();
                 }
-                if app.session.is_dirty() || !app.session.world_state().bodies.is_empty() {
+                if app.session.is_dirty() || app.session.world_state().is_ok_and(|s| !s.bodies.is_empty()) {
                     solidcraft_ui_egui::documents::new_tab(app);
                     return "ok: a new design opened in a new tab; the previous design is still open in its own tab. If the user asked for nothing else, call no more tools and reply in one sentence.".to_string();
                 }
@@ -427,7 +429,9 @@ fn answer(app: &mut SolveApp, request: &str) -> String {
             // A number, or text holding one (a replayed recipe writes "-20").
             let n = |k: &str| v.get(k).and_then(|x| x.as_f64().or_else(|| x.as_str()?.trim().parse().ok())).filter(|x| x.is_finite()).unwrap_or(0.0);
             let named = v.get("body").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
-            let state = app.session.world_state();
+            let Ok(state) = app.session.world_state() else {
+                return "error: model state unavailable".to_string();
+            };
             let body = state
                 .bodies
                 .iter()
@@ -484,7 +488,9 @@ fn answer(app: &mut SolveApp, request: &str) -> String {
             let operation = v.get("operation").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
             if ["join", "cut", "intersect"].contains(&operation.as_str()) {
                 let named = v.get("target").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
-                let state = app.session.world_state();
+                let Ok(state) = app.session.world_state() else {
+                    return "error: model state unavailable".to_string();
+                };
                 let target = state
                     .bodies
                     .iter()
@@ -503,7 +509,9 @@ fn answer(app: &mut SolveApp, request: &str) -> String {
             }
         }
         Some("inspect") => {
-            let state = app.session.world_state();
+            let Ok(state) = app.session.world_state() else {
+                return "error: model state unavailable".to_string();
+            };
             // Each body's extent, so a request like "beside the plate" can be worked out.
             let extents: std::collections::HashMap<String, String> = app
                 .run("component.properties", json!({}))
@@ -702,17 +710,18 @@ fn read_reply(id: u64) -> Option<(String, String, Vec<Value>)> {
 /// A screenshot as a PNG file.
 fn write_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.size[0] as u32, image.size[1] as u32);
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.resolution()[0] as u32, image.resolution()[1] as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    let data: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let data: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
     writer.write_image_data(&data).map_err(|e| e.to_string())
 }
 
 #[derive(Default)]
 pub struct State {
     pro: Option<Pro>,
+    pro_shot: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
     pro_poll: u64,
     /// Run a reply from the Mac as soon as it arrives (otherwise the steps are shown first).
     pro_auto: bool,
@@ -1103,7 +1112,7 @@ fn undoable(call: &Value, reply: &str) -> bool {
     /// The parts of a Pro request that need the window: screenshots, and looking for the Mac's reply.
     fn pro_step(&mut self, ctx: &egui::Context) {
         let now = ai_data::now_millis();
-        let shot = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
+        let shot = self.pro_shot.lock().ok().and_then(|mut g| g.take());
         if self.pro.is_none() {
             // A reply that is waiting for a request this app no longer remembers (it was restarted) is offered again.
             if now.saturating_sub(self.pro_poll) > 4000 && self.open {
@@ -1117,7 +1126,12 @@ fn undoable(call: &Value, reply: &str) -> bool {
         match pro.stage {
             ProStage::AwaitShot | ProStage::AwaitAfter => {
                 if !pro.shot_sent && now >= pro.wait_until {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+                    let slot = self.pro_shot.clone();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |image| {
+                        if let Ok(mut g) = slot.lock() {
+                            *g = Some(image);
+                        }
+                    })));
                     pro.shot_sent = true;
                 }
                 if let (true, Some(image)) = (pro.shot_sent, shot) {
@@ -1550,7 +1564,7 @@ fn undoable(call: &Value, reply: &str) -> bool {
             }
         }
         let pulse = if self.listening { 0.55 + 0.45 * (ctx.input(|i| i.time) * 5.0).sin().abs() as f32 } else { 0.0 };
-        egui::Area::new(egui::Id::new("ai_button")).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -96.0]).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("ai_button")).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -96.0]).show(ctx, |ui| {
             let mut ai_button = egui::Button::new("AI");
             if self.listening {
                 ai_button = ai_button.fill(egui::Color32::from_rgb((220.0 * pulse) as u8, 30, 30));
@@ -1671,7 +1685,7 @@ fn undoable(call: &Value, reply: &str) -> bool {
             self.pro_panel(ui);
             ui.separator();
             // Enter asks; Shift+Enter is a new line.
-            let id = egui::Id::new("ai_input");
+            let id = egui::Id::unique("ai_input");
             let enter = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             let edit = ui.add(egui::TextEdit::multiline(&mut self.input).id(id).desired_rows(2).desired_width(f32::INFINITY).hint_text("Ask SolidCraft to do something"));
             if edit.changed() {

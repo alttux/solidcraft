@@ -84,7 +84,10 @@ impl Files {
     pub fn services(&self) -> Services {
         let (open, save, file) = (self.clone(), self.clone(), self.clone());
         Services {
-            pick_open: Some(Box::new(move |exts| open.open_or_browse(exts))),
+            pick_open: Some(Box::new(move |filters| {
+                let exts: Vec<&str> = filters.iter().flat_map(|f| f.extensions.iter().map(String::as_str)).collect();
+                open.open_or_browse(&exts)
+            })),
             pick_save: Some(Box::new(move |name, exts| save.ask(Request::Save { name: name.to_owned() }, exts))),
             pick_file: Some(Box::new(move |_, exts| file.open_or_browse(exts))),
             ..Services::default()

@@ -25,13 +25,13 @@ use solidcraft_ui_egui::SolveApp;
 const DEPTH_BITS: u8 = 32;
 
 struct App {
-    solve: SolveApp,
+    solve: Box<SolveApp>,
     files: files::Files,
     #[cfg(target_os = "ios")]
     ai: ai::State,
     /// The view is moved left to clear the AI window while it is open.
     ai_shifted: bool,
-    ai_view: Option<(solidcraft_engine::render::Camera, solidcraft_engine::render::Camera)>,
+    ai_view: Option<(solidcraft_viewport::Camera, solidcraft_viewport::Camera)>,
     frames: u32,
     synced_at: f64,
 }
@@ -174,6 +174,22 @@ fn main() -> eframe::Result {
     result
 }
 
+#[inline(never)]
+fn create_solve_app(cc: &eframe::CreationContext<'_>, files: &files::Files) -> Box<SolveApp> {
+    let mut app = SolveApp::new_boxed(Session::default(), files.services());
+    if let Some(prefs) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k))) {
+        app.load_prefs(&prefs);
+    }
+    if let Some(rs) = &cc.wgpu_render_state {
+        app.set_wgpu(rs, DEPTH_BITS, 0, 1);
+        solidcraft_ui_egui::gpu::install_picture_renderer(rs);
+    }
+    if let Err(e) = app.session.run_script(&solidcraft_engine::sample::script()) {
+        app.set_status(format!("sample: {e}"), true);
+    }
+    app
+}
+
 fn run() -> eframe::Result {
     // The simulator's GPU (and some devices) offers less than wgpu's default limits (15 stage
     // variables, not 16): ask for the lesser of the two.
@@ -200,22 +216,12 @@ fn run() -> eframe::Result {
             note("creating app");
             solidcraft_ui_egui::fonts::setup_fonts(&cc.egui_ctx);
             let files = files::Files::default();
-            let mut app = SolveApp::new(Session::default(), files.services());
-            if let Some(prefs) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k))) {
-                app.load_prefs(&prefs);
-            }
-            if let Some(rs) = &cc.wgpu_render_state {
-                app.set_wgpu(rs, DEPTH_BITS, 0, rs.msaa_samples);
-                solidcraft_ui_egui::gpu::install_picture_renderer(rs);
-            }
-            if let Err(e) = app.session.run_script(&solidcraft_engine::sample::script()) {
-                app.set_status(format!("sample: {e}"), true);
-            }
+            let solve = create_solve_app(cc, &files);
             note("app created");
             #[cfg(target_os = "ios")]
             scene::attach_if_needed();
             Ok(Box::new(App {
-                solve: app,
+                solve,
                 files,
                 #[cfg(target_os = "ios")]
                 ai: ai::State::default(),
